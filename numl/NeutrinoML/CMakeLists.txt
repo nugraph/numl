@@ -104,6 +104,7 @@ simple_plugin(HDF5TriggerWriter2 "module"
 )
 
 include_directories($ENV{DETDATAFORMATS_INC})
+include_directories($ENV{LARCOREOBJ_INC})
 
 art_dictionary(
   DICTIONARY_LIBRARIES

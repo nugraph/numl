@@ -15,6 +15,7 @@
 #include "larcore/CoreUtils/ServiceUtil.h"
 #include "lardata/DetectorInfoServices/DetectorClocksService.h"
 #include "lardata/DetectorInfoServices/DetectorPropertiesService.h"
+#include "lardataobj/Simulation/SimChannel.h"
 
 namespace dune {
 
@@ -63,66 +64,64 @@ namespace dune {
 
     const int ratio = 32;
 
-    auto tpHandle = event.getValidHandle<std::vector<dunedaq::trgdataformats::TriggerPrimitive>>(fTriggerLabel);
+    auto tpHandle = e.getValidHandle<std::vector<dunedaq::trgdataformats::TriggerPrimitive>>(fTriggerLabel);
 
-    art::FindManyP<simb::MCParticle, sim::TrackIDE> assn(tpHandle, e, fLinksLabel);
+    art::FindManyP<simb::MCParticle, sim::TrackIDE> assns(tpHandle, e, fLinksLabel);
 
-    if (tpHandle.isValid()) {
-        
-      size_t tp_index = 0;
+    size_t tp_index = 0;
 
-      std::cout << "Starting the TP Loop" << std::endl;
+    std::cout << "Starting the TP Loop" << std::endl;
 
-      for (auto const& tp : *tpHandle) {
+    for (auto const& tp : *tpHandle) {
 
-        std::cout << "TP index N: " << tp_index << std::endl;
-        float x_coord = -999.0;
-        float z_coord = -999.0;
+      if(!assns.isValid()) continue;
 
-        std::vector<geo::WireID> wireIDs = geom->ChannelToWire(tp.channel);
-        if (!wireIDs.empty()) {
-            geo::WireID const& wid = wireIDs.front();
-            if ( geom->SignalType(wid) != geo::kCollection ) {
-                continue;
-            }
-            double peak_tick = tp.time_peak/ratio;
+      std::cout << "TP index N: " << tp_index << std::endl;
+      float x_coord = -999.0;
+      float z_coord = -999.0;
 
-            z_coord = geom->Wire(wid).GetCenter().Z();
-            x_coord = detProp.ConvertTicksToX(peak_tick, wid.Plane, wid.TPC, wid.Cryostat);
-
-            std::cout << "X and Z coordinates calculated" << std::endl;
+      std::vector<geo::WireID> wireIDs = geom->ChannelToWire(tp.channel);
+      if (!wireIDs.empty()) {
+        geo::WireID const& wid = wireIDs.front();
+        if ( geom->SignalType(wid) != geo::kCollection ) {
+            continue;
         }
+        double peak_tick = tp.time_peak/ratio;
 
-        std::vector<art::Ptr<simb::MCParticle>> bt_mc = assn.at(tp_index);
-        std::vector<<sim::TrackIDE const*> bt_track_ide = assn.data(tp_index);
+        z_coord = geom->Wire(wid).GetCenter().Z();
+        x_coord = detProp.ConvertTicksToX(peak_tick, wid.Plane, wid.TPC, wid.Cryostat);
 
-        if(!bt_mc.isValid()) continue;
-
-        if (bt_mc.empty()) {
-            
-            std::cout << "No matches found for tp, channel: " << tp.channel << " and time_peak: " << tp.time_peak << std::endl;
-            // Do something for unmatched TPs (noise, etc.)
-            
-        } else {
-            
-            // --- MATCH FOUND ---
-            std::cout << "Match found" << std::endl;
-            
-            float matches = 0;
-            for (auto const& mc : bt_mc) {
-
-                std::cout << "Found Match: " << matches << std::endl;
-                
-                fNtuple->insert(event, tp.channel, tp.time_peak, tp.adc_integral, x_coord, z_coord, mc->TrackId(), mc->PdgCode(), mc->E(), mc->Mother(), mc->Vx(), mc->Vz(), mc->EndX(), mc->EndZ(), bt_track_ide[matches]->energyFrac);
-                // Do something with the MC Particle
-                // e.g., mc_particle->PdgCode(), mc_particle->E()
-                ++matches;
-                
-            }
-        }
-
-        ++tp_index;
+        std::cout << "X and Z coordinates calculated" << std::endl;
       }
+
+      std::vector<art::Ptr<simb::MCParticle>> bt_mc = assns.at(tp_index);
+      std::vector<sim::TrackIDE const*> bt_track_ide = assns.data(tp_index);
+
+
+      if (bt_mc.empty()) {
+        
+        std::cout << "No matches found for tp, channel: " << tp.channel << " and time_peak: " << tp.time_peak << std::endl;
+        // Do something for unmatched TPs (noise, etc.)
+        
+      } else {
+            
+        // --- MATCH FOUND ---
+        std::cout << "Match found" << std::endl;
+            
+        float matches = 0;
+        for (auto const& mc : bt_mc) {
+
+            std::cout << "Found Match: " << matches << std::endl;
+            
+            fNtuple->insert(event, tp.channel, tp.time_peak, tp.adc_integral, x_coord, z_coord, mc->TrackId(), mc->PdgCode(), mc->E(), mc->Mother(), mc->Vx(), mc->Vz(), mc->EndX(), mc->EndZ(), bt_track_ide[matches]->energyFrac);
+            // Do something with the MC Particle
+            // e.g., mc_particle->PdgCode(), mc_particle->E()
+            ++matches;
+            
+        }
+      }
+
+      ++tp_index;
     }
   }
 
