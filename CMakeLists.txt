@@ -30,6 +30,9 @@ find_ups_product( art )
 find_ups_product( cetbuildtools )
 find_ups_product( hep_hpc )
 find_ups_product( hdf5 )
+find_ups_product( dunedetdataformats )
+find_ups_product( larcore )
+
 
 include(ArtDictionary)
 include(ArtMake)
