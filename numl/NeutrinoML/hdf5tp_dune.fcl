@@ -1,0 +1,29 @@
+#include "services_dune.fcl"
+
+process_name: HDF5Writer
+
+services: {
+  TFileService: { fileName: "hists.root" }
+  TimeTracker:       {}
+  RandomNumberGenerator: {}
+  @table::dunefd_services
+}
+
+source: {
+  module_type: RootInput
+  maxEvents:  -1        # Run over all events
+}
+
+physics: {
+  analyzers: {
+    hdf5writer: {
+      module_type: "HDF5TriggerWriter"
+      
+      TriggerModuleLabel: "tpmakerTPC" 
+      OutputFilename:     "my_training_data.h5"
+    }
+  }
+  
+  ana: [ hdf5writer ]
+  end_paths: [ ana ]
+}
