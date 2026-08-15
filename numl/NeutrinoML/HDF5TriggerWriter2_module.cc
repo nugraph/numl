@@ -16,6 +16,10 @@
 #include "lardata/DetectorInfoServices/DetectorClocksService.h"
 #include "lardata/DetectorInfoServices/DetectorPropertiesService.h"
 #include "lardataobj/Simulation/SimChannel.h"
+#include "larcore/Geometry/WireReadout.h"
+#include "larsim/MCCheater/BackTrackerService.h"
+#include "larsim/MCCheater/ParticleInventoryService.h"
+
 
 namespace dune {
 
@@ -26,10 +30,12 @@ namespace dune {
     void analyze(art::Event const& e) override;
 
   private:
-    std::string fTriggerLabel;
-    std::string fMCLabel;
-    std::string fLinksLabel;
+    std::string fTPLabel;
+    std::string fG4Label;
     std::string fOutputFilename;
+    int fOffsetU;
+    int fOffsetV;
+    int fOffsetZ;
 
     std::unique_ptr<hep_hpc::hdf5::File> fH5File;
 
@@ -40,10 +46,16 @@ namespace dune {
 
   HDF5tp2::HDF5tp2(fhicl::ParameterSet const& p)
     : EDAnalyzer(p)
-    , fTriggerLabel(p.get<std::string>("TriggerModuleLabel"))
-    , fMCLabel(p.get<std::string>("MCModuleLabel"))
-    , fLinksLabel(p.get<std::string>("LinksModuleLabel"))
+    , fTPLabel(p.get<std::string>("TPLabel"))
+    , fG4Label(p.get<std::string>("G4Label"))
     , fOutputFilename(p.get<std::string>("OutputFilename"))
+    , fOffsetU(p.get<int>("OffsetU"))
+    , fOffsetV(p.get<int>("OffsetV"))
+    , fOffsetZ(p.get<int>("OffsetZ"))
+    // , fOffsetU(p().OffsetU())
+    // , fOffsetV(p().OffsetV())
+    // , fOffsetZ(p().OffsetZ())
+
   {}
 
   void HDF5tp2::beginJob() {
@@ -58,15 +70,22 @@ namespace dune {
   void HDF5tp2::analyze(art::Event const& e) {
     int event = e.id().event();
 
-    auto const* geom = lar::providerFrom<geo::Geometry>();
     auto const clockData = art::ServiceHandle<detinfo::DetectorClocksService const>()->DataFor(e);
     auto const detProp = art::ServiceHandle<detinfo::DetectorPropertiesService const>()->DataFor(e, clockData);
+    auto const& wire_serv= art::ServiceHandle<geo::WireReadout>()->Get();
+    art::ServiceHandle<geo::Geometry const> geom;
+    art::ServiceHandle<cheat::BackTrackerService const> bt_serv;
 
-    const int ratio = 32;
+    const int ratio = 32; // hardcoded dunetrigger::TPAlgTPCTool::ADC_SAMPLING_RATE_IN_DTS
 
-    auto tpHandle = e.getValidHandle<std::vector<dunedaq::trgdataformats::TriggerPrimitive>>(fTriggerLabel);
+    auto tpHandle = e.getValidHandle<std::vector<dunedaq::trgdataformats::TriggerPrimitive>>(fTPLabel);
+    auto mcHandle = e.getValidHandle<std::vector<simb::MCParticle>>(fG4Label);
 
-    art::FindManyP<simb::MCParticle, sim::TrackIDE> assns(tpHandle, e, fLinksLabel);
+    std::map<int, art::Ptr<simb::MCParticle>> trackIdToMCPtr;
+    for (size_t i = 0; i < mcHandle->size(); ++i) {
+      art::Ptr<simb::MCParticle> mcPtr(mcHandle, i);
+      trackIdToMCPtr[mcPtr->TrackId()] = mcPtr;
+    }
 
     size_t tp_index = 0;
 
@@ -74,51 +93,56 @@ namespace dune {
 
     for (auto const& tp : *tpHandle) {
 
-      if(!assns.isValid()) continue;
+      auto rop_id = wire_serv.ChannelToROP(tp.channel);
+      geo::View_t view = wire_serv.View(rop_id);
+      std::cout << "tp index:" << tp_index << "   view:  " << view << std::endl;
+      if (view != geo::kZ) continue;
+      int offset = 0;
+      if      (view == geo::kU) offset = fOffsetU;
+      else if (view == geo::kV) offset = fOffsetV;
+      else if (view == geo::kW || view == geo::kZ) offset = fOffsetZ;
 
-      std::cout << "TP index N: " << tp_index << std::endl;
-      float x_coord = -999.0;
-      float z_coord = -999.0;
+      // int sample_start = tp.time_start / dunetrigger::TPAlgTPCTool::ADC_SAMPLING_RATE_IN_DTS;
+      // int samples_over_threshold = tp.time_over_threshold / dunetrigger::TPAlgTPCTool::ADC_SAMPLING_RATE_IN_DTS;
+      int sample_start = tp.time_start / ratio;
+      int samples_over_threshold = tp.time_over_threshold / ratio;
+      int sample_end = sample_start + samples_over_threshold;
 
-      std::vector<geo::WireID> wireIDs = geom->ChannelToWire(tp.channel);
-      if (!wireIDs.empty()) {
-        geo::WireID const& wid = wireIDs.front();
-        if ( geom->SignalType(wid) != geo::kCollection ) {
-            continue;
-        }
-        double peak_tick = tp.time_peak/ratio;
+      sample_start += offset;
+      sample_end += offset;
 
-        z_coord = geom->Wire(wid).GetCenter().Z();
-        x_coord = detProp.ConvertTicksToX(peak_tick, wid.Plane, wid.TPC, wid.Cryostat);
+      sample_start = std::max(0, sample_start);
+      sample_end = std::max(0, sample_end);
 
-        std::cout << "X and Z coordinates calculated" << std::endl;
+      art::Ptr<sim::SimChannel> sim_channel = bt_serv->FindSimChannel(tp.channel);
+      std::vector<sim::TrackIDE> track_ides = sim_channel->TrackIDEs(sample_start, sample_end);
+
+      if (track_ides.empty()){
+          std::cout<<"Warning: No matched trackIDEs were found for trigger primittive at channel: "<< tp.channel << " ,and time: " << tp.time_peak << std::endl;
+          continue;
       }
+      for (const sim::TrackIDE& track_ide: track_ides){
 
-      std::vector<art::Ptr<simb::MCParticle>> bt_mc = assns.at(tp_index);
-      std::vector<sim::TrackIDE const*> bt_track_ide = assns.data(tp_index);
+          std::cout << "G4 MC particle ID:  " << track_ide.trackID << std::endl;
 
+        if (trackIdToMCPtr.find(track_ide.trackID) != trackIdToMCPtr.end()) {
 
-      if (bt_mc.empty()) {
+          art::Ptr<simb::MCParticle> mc = trackIdToMCPtr[track_ide.trackID];
+
+          float x_coord = -999.0;
+          float z_coord = -999.0;
+
+          geo::WireID const& wid = wire_serv.ChannelToWire(tp.channel).front();
+
+          double peak_tick = tp.time_peak/ratio;
+
+          z_coord = wire_serv.Wire(wid).GetCenter().Z();
+          x_coord = detProp.ConvertTicksToX(peak_tick, wid.Plane, wid.TPC, wid.Cryostat);
         
-        std::cout << "No matches found for tp, channel: " << tp.channel << " and time_peak: " << tp.time_peak << std::endl;
-        // Do something for unmatched TPs (noise, etc.)
-        
-      } else {
-            
-        // --- MATCH FOUND ---
-        std::cout << "Match found" << std::endl;
-            
-        float matches = 0;
-        for (auto const& mc : bt_mc) {
+          fNtuple->insert(event, tp.channel, tp.time_peak, tp.adc_integral, x_coord, z_coord, mc->TrackId(), mc->PdgCode(), mc->E(), mc->Mother(), mc->Vx(), mc->Vz(), mc->EndX(), mc->EndZ(), track_ide.energyFrac);
 
-            std::cout << "Found Match: " << matches << std::endl;
-            
-            fNtuple->insert(event, tp.channel, tp.time_peak, tp.adc_integral, x_coord, z_coord, mc->TrackId(), mc->PdgCode(), mc->E(), mc->Mother(), mc->Vx(), mc->Vz(), mc->EndX(), mc->EndZ(), bt_track_ide[matches]->energyFrac);
-            // Do something with the MC Particle
-            // e.g., mc_particle->PdgCode(), mc_particle->E()
-            ++matches;
-            
         }
+
       }
 
       ++tp_index;
