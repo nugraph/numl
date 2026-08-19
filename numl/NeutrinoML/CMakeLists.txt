@@ -73,6 +73,7 @@ simple_plugin(HDF5TriggerWriter2 "module"
     lardataalg_DetectorInfo
     lardataobj_Simulation
     larsim_MCCheater_BackTrackerService_service
+    larsim_MCCheater_ParticleInventoryService_service
 #  DICTIONARY_LIBRARIES
 #    canvas
 #    nusimdata::SimulationBase

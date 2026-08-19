@@ -6,7 +6,7 @@ services: {
   TFileService: { fileName: "hists.root" }
   TimeTracker:       {}
   RandomNumberGenerator: {}
-  @table::dunefd_services
+  @table::dunefd_1x2x6_services
 }
 
 source: {
@@ -17,11 +17,17 @@ source: {
 physics: {
   analyzers: {
     hdf5writer: {
-      module_type: "HDF5TriggerWriter"
-      
-      TriggerModuleLabel: "tpmakerTPC" 
-      OutputFilename:     "my_training_data.h5"
+      module_type: "HDF5TriggerWriter2"
+
+      TPLabel: "tpmakerTPC"
+      G4Label: "largeant"
+      OutputFilename:     "tp.h5"
+
+      OffsetU: 0
+      OffsetV: 0
+      OffsetZ: 0
     }
+
   }
   
   ana: [ hdf5writer ]
