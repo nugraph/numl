@@ -40,6 +40,7 @@ namespace dune {
     int fOffsetZ;
 
     std::unique_ptr<hep_hpc::hdf5::File> fH5File;
+    std::unique_ptr<hep_hpc::hdf5::Group> fEventsGroup;
 
     using Ntuple_tp = hep_hpc::hdf5::Ntuple<int, int, int, float, float, int, float>;
     using Ntuple_mc = hep_hpc::hdf5::Ntuple<int, int, std::array<char, 40>, float, int, float, float, float, float>;
@@ -60,6 +61,8 @@ namespace dune {
 
   void HDF5tp2::beginJob() {
     fH5File = std::make_unique<hep_hpc::hdf5::File>(fOutputFilename, H5F_ACC_TRUNC);
+
+    fEventsGroup = std::make_unique<hep_hpc::hdf5::Group>(*fH5File, "Events");
 
   }
 
@@ -83,20 +86,28 @@ namespace dune {
     auto mcHandle = e.getValidHandle<std::vector<simb::MCParticle>>(fG4Label);
     auto truth_handles = e.getMany<std::vector<simb::MCTruth>>();
 
-    std::string event_path = "Events/"+std::to_string(event);
+    hep_hpc::hdf5::Group event_group(*fEventsGroup, std::to_string(event));
 
-    hep_hpc::hdf5::Group event_group(*fH5File, event_path);
+    std::cout << "Group created" << std::endl;
 
     Ntuple_tp::column_info_t cols_tp{"channel", "time_peak", "adc_integral", "x", "z", "trackIDE_trackID", "trackIDE_fraction"};
-    Ntuple_mc::column_info_t cols_mc{"trackID", "PDG", "generator_label", "initial_energy", "motherID", "Vx", "Vz", "EndX", "EndZ"};
+    Ntuple_mc::column_info_t cols_mc{"trackID", "PDG", "GeneratorLabel", "InitialEnergy", "motherID", "Vx", "Vz", "EndX", "EndZ"};
 
-    fNtuple_tp = std::make_unique<Ntuple_tp>(event_group, "TriggerPrimitives", cols_tp, 1000);
-    fNtuple_mc = std::make_unique<Ntuple_mc>(event_group, "MCParticles", cols_mc, 1000);
+    std::cout << "Columns defined" << std::endl;
+
+    std::string tp_path = "Events/" + std::to_string(event) + "/TriggerPrimitives";
+    std::string mc_path = "Events/" + std::to_string(event) + "/MCParticles";
+
+    fNtuple_tp = std::make_unique<Ntuple_tp>(*fH5File, tp_path, cols_tp, 1000);
+    fNtuple_mc = std::make_unique<Ntuple_mc>(*fH5File, mc_path, cols_mc, 1000);
+
+    std::cout << "Columns created" << std::endl;
 
     std::map<art::ProductID, std::string> id_to_label;
     for (auto const& handle : truth_handles) {
         id_to_label[handle.id()] = handle.provenance()->moduleLabel();
     }
+    std::cout << "Truth loop done" << std::endl;
 
     std::array<char, 40> gen_label;
 
@@ -117,6 +128,8 @@ namespace dune {
         
       fNtuple_mc->insert(mcPtr->TrackId(), mcPtr->PdgCode(), gen_label, mcPtr->E(), mcPtr->Mother(), mcPtr->Vx(), mcPtr->Vz(), mcPtr->EndX(), mcPtr->EndZ());
     }
+
+    std::cout << "MC loop done" << std::endl;
 
     size_t tp_index = 0;
 
@@ -173,6 +186,9 @@ namespace dune {
 
       ++tp_index;
     }
+
+    fNtuple_tp.reset();
+    fNtuple_mc.reset();
   }
 
   DEFINE_ART_MODULE(HDF5tp2)
